@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Music Discovery</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom font import for a cleaner, modern look */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #111827; /* Dark background */
+        }
+        /* Style for the audio element */
+        audio {
+            width: 100%;
+            height: 30px;
+        }
+        /* Style for file input button visibility */
+        .custom-file-input {
+            opacity: 0;
+            width: 0.1px;
+            height: 0.1px;
+            position: absolute;
+            overflow: hidden;
+            z-index: -1;
+        }
+        .file-label {
+            cursor: pointer;
+        }
+        /* Hidden element needed for TensorFlow.js image processing */
+        #img-placeholder {
+            display: none;
+        }
+    </style>
+    <!-- TensorFlow.js and MobileNet Imports for Client-Side AI -->
+    <!-- This replaces the unreliable external AI API call with local processing. -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1"></script>
+</head>
+<body class="min-h-screen p-4 md:p-8">
+
+    <div id="app" class="max-w-5xl mx-auto bg-gray-800 shadow-2xl rounded-xl p-6 md:p-10 border border-gray-700">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-extrabold text-white">🎶 Muzicalz</h1>
+            <p class="text-gray-400 mt-2">Find tracks via text search or get recommendations from an image.</p>
+        </header>
+
+        <!-- Search Bar -->
+        <div class="mb-10 p-5 bg-gray-700 rounded-xl">
+            <h2 class="text-2xl font-bold text-white mb-4 border-b border-gray-600 pb-2">1. Text Search (Global)</h2>
+            <div class="flex flex-col md:flex-row gap-3">
+                <input
+                    type="text"
+                    id="search-input"
+                    placeholder="Search by song, album, or artist (e.g., Mein naa bata raha... )"
+                    class="flex-grow p-4 bg-gray-900 text-white placeholder-gray-400 border border-gray-600 rounded-xl focus:ring-purple-500 focus:border-purple-500 shadow-lg transition duration-150"
+                >
+                <button
+                    id="search-button"
+                    class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-4 px-8 rounded-xl shadow-xl transition duration-200 ease-in-out transform hover:scale-[1.02] active:scale-100 disabled:opacity-50"
+                >
+                    Search Tracks
+                </button>
+            </div>
+        </div>
+        
+        <!-- Image Recommendation -->
+        <div class="mb-10 p-5 bg-gray-700 rounded-xl border-purple-500 border-2 border-dashed">
+            <h2 class="text-2xl font-bold text-white mb-4 border-b border-gray-600 pb-2">2. Image Recommendation</h2>
+            
+            <!-- Genre Filter (Now scoped to Image Recommendation only) -->
+            <div class="mb-6">
+                <h3 class="text-lg font-semibold text-white mb-2">Refine Search Region (Optional)</h3>
+                <select
+                    id="genre-select"
+                    class="w-full p-3 bg-gray-900 text-white border border-gray-600 rounded-xl focus:ring-purple-500 focus:border-purple-500 shadow-lg transition duration-150"
+                >
+                    <option value="all" data-country="">All/Global (Default)</option>
+                    <option value="us" data-country="us">Hollywood/US Music</option>
+                    <option value="in" data-country="in">Bollywood/Indian Music</option>
+                    <option value="uk" data-country="gb">UK Pop/Rock</option>
+                    <option value="jp" data-country="jp">Japanese Music (J-Pop, Anime)</option>
+                    <option value="kr" data-country="kr">Korean Music (K-Pop)</option>
+                </select>
+                <p class="text-xs text-gray-400 mt-2">This filter is only used for image-based recommendations.</p>
+            </div>
+
+
+            <div class="flex flex-col md:flex-row gap-3 items-center mt-6">
+                
+                <input type="file" id="image-input" accept="image/*" class="custom-file-input">
+                
+                <label for="image-input" id="file-label" class="file-label flex-grow text-center p-4 bg-gray-900 text-purple-400 border border-purple-500 rounded-xl shadow-lg transition duration-150 hover:bg-gray-800">
+                    Upload Image
+                </label>
+
+                <button
+                    id="recommend-button"
+                    class="bg-green-600 hover:bg-green-700 text-white font-bold py-4 px-8 rounded-xl shadow-xl transition duration-200 ease-in-out transform hover:scale-[1.02] active:scale-100 disabled:opacity-50"
+                    disabled
+                >
+                    Get Recommendations
+                </button>
+            </div>
+            <p id="image-status" class="text-sm text-gray-400 mt-3 text-center">Loading MobileNet AI model...</p>
+        </div>
+
+        <!-- Hidden image element for TensorFlow.js to use -->
+        <img id="img-placeholder" alt="Placeholder for image analysis">
+
+
+        <!-- Loading Indicator / Message -->
+        <div id="status-message" class="text-center text-lg font-medium text-purple-400 min-h-[50px] pt-2 mb-4">
+            Enter a query above to start your musical journey!
+        </div>
+
+        <!-- Results Grid -->
+        <div id="results-container" class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <!-- Results will be dynamically injected here -->
+        </div>
+    </div>
+
+    <script type="module">
+        // --- FIREBASE SETUP (MANDATORY FOR CANVAS ENVIRONMENT) ---
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        let db, auth;
+
+        if (Object.keys(firebaseConfig).length > 0) {
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+            setLogLevel('Debug');
+            
+            // Sign in anonymously or with custom token
+            const signIn = async () => {
+                try {
+                    if (typeof __initial_auth_token !== 'undefined') {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    console.log("Firebase Auth successful.");
+                } catch (error) {
+                    console.error("Firebase Auth failed:", error);
+                }
+            };
+            signIn();
+        } else {
+            console.log("Firebase config not available. Proceeding without persistent storage.");
+        }
+
+
+        // --- CLIENT-SIDE AI SETUP (TensorFlow.js) ---
+        let model;
+
+        async function loadModel() {
+            try {
+                // Load the MobileNet model (runs inference entirely in the browser)
+                model = await mobilenet.load();
+                console.log("TensorFlow.js MobileNet model loaded successfully.");
+                imageStatus.textContent = "AI model ready. Select an image.";
+                // Only enable the button if a file is already selected during model load
+                if (imageInput.files.length > 0) {
+                    recommendButton.disabled = false;
+                }
+            } catch (error) {
+                console.error("Failed to load MobileNet model:", error);
+                imageStatus.textContent = "Error loading AI model.";
+            }
+        }
+        
+        // --- Global element references ---
+        const searchInput = document.getElementById('search-input');
+        const searchButton = document.getElementById('search-button');
+        const imageInput = document.getElementById('image-input');
+        const recommendButton = document.getElementById('recommend-button');
+        const statusMessage = document.getElementById('status-message');
+        const resultsContainer = document.getElementById('results-container');
+        const fileLabel = document.getElementById('file-label');
+        const imageStatus = document.getElementById('image-status');
+        const imgPlaceholder = document.getElementById('img-placeholder');
+        const genreSelect = document.getElementById('genre-select'); 
+
+
+        // --- Utility Functions ---
+
+        /** Converts a File object to a data URL and loads it into a hidden image element. */
+        function loadImageElement(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    imgPlaceholder.onload = () => resolve(imgPlaceholder);
+                    imgPlaceholder.onerror = (err) => reject(new Error('Image failed to load into placeholder.'));
+                    imgPlaceholder.src = e.target.result;
+                };
+                reader.onerror = error => reject(error);
+                reader.readAsDataURL(file);
+            });
+        }
+        
+        /** Placeholder function to maintain structure, not used for TF.js based logic */
+        async function exponentialBackoffFetch(url, options, maxRetries = 3) {
+            for (let attempt = 0; attempt < maxRetries; attempt++) {
+                try {
+                    const response = await fetch(url, options);
+                    
+                    if (response.ok) return response; 
+
+                    if (attempt === maxRetries - 1) {
+                        const errorBody = await response.text();
+                        console.error(`Final API request failed! Status: ${response.status}. Response Body:`, errorBody);
+                        throw new Error(`API request failed with status ${response.status}. Check console for full error details.`);
+                    }
+                    
+                } catch (error) {
+                    if (attempt === maxRetries - 1) throw error;
+                    console.warn(`Fetch attempt ${attempt + 1} failed. Retrying in ${1000 * Math.pow(2, attempt)}ms...`);
+                }
+                
+                await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
+            }
+        }
+
+
+        // --- UI Rendering Function (No change) ---
+        function createTrackCard(track) {
+            // Increase artwork size for better display (100x100 -> 200x200)
+            const artworkUrl = track.artworkUrl100 ? track.artworkUrl100.replace('100x100bb.jpg', '200x200bb.jpg') : 'https://placehold.co/200x200/374151/D1D5DB?text=No+Art';
+            const trackId = track.trackId; 
+
+            const card = document.createElement('div');
+            card.className = 'flex flex-col bg-gray-700 rounded-xl shadow-lg hover:shadow-purple-500/50 transition duration-300 overflow-hidden';
+
+            card.innerHTML = `
+                <div class="flex p-4">
+                    <img src="${artworkUrl}" alt="Album Artwork" class="w-20 h-20 rounded-lg object-cover flex-shrink-0 mr-4">
+                    <div class="flex-grow min-w-0">
+                        <p class="text-base font-bold text-white truncate" title="${track.trackName}">${track.trackName}</p>
+                        <p class="text-sm text-purple-400 font-medium truncate mt-0.5" title="${track.artistName}">${track.artistName}</p>
+                        <p class="text-xs text-gray-400 truncate mt-1" title="${track.collectionName}">${track.collectionName}</p>
+                    </div>
+                </div>
+
+                <div class="px-4 pb-4 pt-2 border-t border-gray-600">
+                    <span class="text-xs font-semibold text-gray-300">Genre:</span> 
+                    <span class="text-xs text-green-400">${track.primaryGenreName}</span>
+                    <span class="text-xs font-semibold text-gray-300 ml-4">ID:</span>
+                    <span class="text-xs text-gray-400">${trackId}</span>
+                </div>
+
+                <!-- Audio Preview (30-second clip) -->
+                ${track.previewUrl ? 
+                    `<div class="p-4 pt-0">
+                        <audio controls preload="none" class="bg-gray-600 rounded-lg">
+                            <source src="${track.previewUrl}" type="audio/mpeg">
+                            Your browser does not support the audio element.
+                        </audio>
+                    </div>`
+                    : `<div class="p-4 pt-0 text-center text-red-400 text-sm">Preview Unavailable</div>`
+                }
+            `;
+            return card;
+        }
+        
+        // --- Core Fetching Logic (UPDATED to conditionally include genre/country filter) ---
+
+        /** Fetches music from iTunes Search API and updates the UI. 
+         * @param {string} query The search term.
+         * @param {string} source The origin of the query (e.g., 'Text Search').
+         * @param {boolean} applyFilter If true, applies the country filter from the dropdown.
+         */
+        async function searchAndDisplay(query, source = 'Text Search', applyFilter = false) {
+            if (!query) return;
+
+            let countryCode = '';
+            let genreLabel = 'Global';
+
+            if (applyFilter) {
+                // Get selected country code ONLY if applyFilter is true
+                const selectedOption = genreSelect.options[genreSelect.selectedIndex];
+                countryCode = selectedOption.getAttribute('data-country');
+                genreLabel = selectedOption.textContent;
+            }
+
+            // 1. Set Loading State
+            resultsContainer.innerHTML = '';
+            let statusText = `Loading... Searching for music based on "${query}" (${source})`;
+            if (countryCode && applyFilter) {
+                statusText += ` filtered by ${genreLabel}... 🚀`;
+            } else {
+                statusText += "... 🚀";
+            }
+            statusMessage.textContent = statusText;
+            
+            searchButton.disabled = true;
+            recommendButton.disabled = true;
+
+
+            // 2. Construct the API URL (iTunes Search API)
+            let apiUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=50`;
+            if (countryCode && applyFilter) {
+                apiUrl += `&country=${countryCode}`;
+            }
+            
+            try {
+                // 3. Fetch data using the resilient fetch function
+                const response = await exponentialBackoffFetch(apiUrl, { method: 'GET' });
+                
+                const data = await response.json();
+
+                // 4. Process and display results
+                if (data.results && data.results.length > 0) {
+                    const resultsFragment = document.createDocumentFragment();
+                    data.results.forEach(track => {
+                        resultsFragment.appendChild(createTrackCard(track));
+                    });
+                    resultsContainer.appendChild(resultsFragment);
+                    
+                    let successText = `✅ Found ${data.results.length} tracks for "${query}" (${source}).`;
+                    if (countryCode && applyFilter) {
+                        successText += ` Filtered by: ${genreLabel}.`;
+                    }
+                    statusMessage.textContent = successText;
+
+                } else {
+                    let failText = `😔 No tracks found matching "${query}".`;
+                    if (countryCode && applyFilter) {
+                        failText += ` Try changing the ${genreLabel} filter.`;
+                    } else {
+                         failText += ` Try refining the keywords.`;
+                    }
+                    statusMessage.textContent = failText;
+                }
+
+            } catch (error) {
+                // 5. Handle any errors during the fetch
+                console.error("Music fetch failed:", error);
+                statusMessage.textContent = "❌ An error occurred while fetching music. Check the console for details.";
+            } finally {
+                // 6. Reset UI state
+                searchButton.disabled = false;
+                // Only re-enable recommend button if a file is selected
+                if (imageInput.files.length > 0) {
+                    recommendButton.disabled = false;
+                }
+            }
+        }
+        
+        // --- Image Recommendation Logic (Calls searchAndDisplay with applyFilter=true) ---
+
+        async function recommendFromImage() {
+            if (!model) {
+                statusMessage.textContent = "AI model not loaded yet. Please wait.";
+                return;
+            }
+            
+            const file = imageInput.files[0];
+            if (!file) {
+                statusMessage.textContent = "Please select an image first.";
+                return;
+            }
+            
+            statusMessage.textContent = "Analyzing image locally using MobileNet... 🧠";
+            searchButton.disabled = true;
+            recommendButton.disabled = true;
+
+            try {
+                // 1. Load image into the hidden <img> element
+                await loadImageElement(file);
+
+                // 2. Run classification using the MobileNet model
+                const predictions = await model.classify(imgPlaceholder, 1); // Get top 1 prediction
+                
+                if (predictions.length === 0) {
+                    throw new Error("Local AI model failed to produce a prediction.");
+                }
+
+                // 3. Extract the prediction label and format it as a query
+                let keyword = predictions[0].className.split(',')[0].trim();
+                
+                // Simple mapping/filtering to get better search terms for music
+                if (keyword.toLowerCase().includes('dog') || keyword.toLowerCase().includes('cat')) {
+                    keyword = "chill acoustic background music";
+                } else if (keyword.toLowerCase().includes('car') || keyword.toLowerCase().includes('racing')) {
+                    keyword = "fast pace driving music";
+                } else if (keyword.toLowerCase().includes('sky') || keyword.toLowerCase().includes('mountain')) {
+                    keyword = "epic cinematic soundtrack";
+                } else {
+                    keyword = keyword;
+                }
+                
+                // NEW LOGIC: Enhance keyword with selected genre if filtering is active
+                const selectedOption = genreSelect.options[genreSelect.selectedIndex];
+                const countryCode = selectedOption.getAttribute('data-country');
+                
+                if (countryCode && countryCode !== 'all') {
+                    // Extract the genre part of the label (e.g., "Bollywood/Indian Music" -> "Bollywood")
+                    const genreHint = selectedOption.textContent.split('/')[0].trim();
+                    if (genreHint && genreHint !== 'All') {
+                        // Append the genre keyword to the content-based keyword for stricter results
+                        keyword = `${keyword} ${genreHint}`;
+                    }
+                }
+                
+                console.log(`Image classification result: ${predictions[0].className} (Confidence: ${predictions[0].probability.toFixed(2)}). Searching for: "${keyword}"`);
+
+                // 4. Use the generated query to search for music and APPLY THE FILTER
+                await searchAndDisplay(keyword, 'Image Classification (TensorFlow.js)', true);
+
+            } catch (error) {
+                console.error("Image recommendation failed:", error);
+                // Clear and explicit error message for the user
+                statusMessage.textContent = `❌ Local image analysis failed: ${error.message}. Please check the console.`;
+            } finally {
+                // Re-enable buttons
+                searchButton.disabled = false;
+                if (imageInput.files.length > 0) {
+                    recommendButton.disabled = false;
+                }
+            }
+        }
+
+        // --- Event Listeners and Init ---
+
+        // Text Search Listener (Calls searchAndDisplay with applyFilter=false/omitted)
+        searchButton.addEventListener('click', () => searchAndDisplay(searchInput.value.trim(), 'Text Search', false));
+        searchInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                searchAndDisplay(searchInput.value.trim(), 'Text Search', false);
+            }
+        });
+
+        // Image Selection and Recommendation Listeners
+        imageInput.addEventListener('change', () => {
+            if (imageInput.files.length > 0) {
+                const fileName = imageInput.files[0].name;
+                fileLabel.textContent = `Selected: ${fileName}`;
+                imageStatus.textContent = `Image ready. Click Get Recommendations.`;
+                recommendButton.disabled = !model; 
+            } else {
+                fileLabel.textContent = `Upload Image`;
+                imageStatus.textContent = `AI model ready. Select an image.`;
+                recommendButton.disabled = true;
+            }
+        });
+
+        recommendButton.addEventListener('click', recommendFromImage);
+        
+        // Focus input and Load the AI Model on window load
+        window.onload = () => {
+             searchInput.focus();
+             loadModel(); // Start loading the TensorFlow.js model immediately
+        };
+
+    </script>
+</body>
+</html>
