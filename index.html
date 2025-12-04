@@ -1,9 +1,9 @@
-                                                                                <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dynamic Music Discovery Ultimate</title>
+    <title>Dynamic Music Discovery Ultimate (Turbo)</title>
     <!-- Load Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
@@ -63,7 +63,7 @@
             <h1 class="text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-500">
                 🚀 Muzicalz Discovery Pro
             </h1>
-            <p class="text-gray-400 mt-3 text-lg">Your ultimate platform for mood-based music discovery and persistent data management.</p>
+            <p class="text-gray-400 mt-3 text-lg">Your ultimate platform for mood-based music discovery.</p>
         </header>
 
         <!-- Configuration Panel -->
@@ -81,6 +81,7 @@
                     <option value="uk" data-country="gb">UK Pop/Rock</option>
                     <option value="jp" data-country="jp">Japanese Music (J-Pop, Anime)</option>
                     <option value="kr" data-country="kr">Korean Music (K-Pop)</option>
+                    <option value="nonlyrical" data-country="">Non Lyrical (Viral Reels/Background)</option>
                 </select>
                 <p class="text-xs text-gray-400 mt-2">Applies regional filtering to search results and enhances AI keywords.</p>
             </div>
@@ -154,29 +155,16 @@
             </div>
         </div>
 
-        <!-- History and Data Management -->
-        <div class="mb-10 p-6 bg-gray-900 rounded-xl border border-gray-700 shadow-2xl">
-            <h2 class="text-2xl font-bold text-white mb-4 border-b border-gray-700 pb-3 flex justify-between items-center">
-                5. Real-Time Search History (Firestore)
-                <button id="download-history-button" class="text-sm bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-lg transition duration-150">
-                    Download CSV
-                </button>
-            </h2>
-            <div id="history-container" class="space-y-3 max-h-64 overflow-y-auto pr-3">
-                <p class="text-gray-500 text-sm">Initializing database connection...</p>
-            </div>
-        </div>
-
         <!-- Status and Results -->
         <div id="status-message" class="text-center text-xl font-semibold text-purple-400 min-h-[50px] pt-2 mb-8">
             Start your music exploration!
         </div>
 
-        <div id="results-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div id="results-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
             <!-- Results will be dynamically injected here -->
         </div>
 
-        <!-- Hidden Image Placeholder (FIXED: Added the missing <img> tag) -->
+        <!-- Hidden Image Placeholder (Not used in new logic but kept for safety) -->
         <img id="img-placeholder" style="display: none;">
     </div>
 
@@ -186,15 +174,7 @@
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { 
             getFirestore, 
-            setLogLevel,
-            collection,
-            addDoc,
-            query,
-            orderBy,
-            limit,
-            onSnapshot, 
-            getDocs, // Added for CSV export
-            serverTimestamp 
+            setLogLevel
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         // Global variables provided by the Canvas environment
@@ -204,7 +184,6 @@
         
         let db, auth, userId = null;
         let isAuthReady = false;
-        let historyListenerAttached = false; 
         
         // GLOBAL Playback control
         let currentlyPlayingAudio = null;
@@ -230,11 +209,6 @@
         const apiKey = ""; // API Key is empty string as per instructions
         const geminiApiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
 
-        // --- GLOBAL SCOPE FIX: Moved HISTORY_PATH definition here ---
-        const historyCollectionName = 'search_history';
-        const HISTORY_PATH = (uid) => `/artifacts/${appId}/users/${uid}/${historyCollectionName}`;
-        // -----------------------------------------------------------
-
         // 1. Firebase Initialization
         if (Object.keys(firebaseConfig).length > 0) {
             const app = initializeApp(firebaseConfig);
@@ -249,12 +223,6 @@
                 if (user) {
                     userId = user.uid;
                     console.log("Firebase Auth Ready. User ID:", userId);
-                    
-                    if (!historyListenerAttached) {
-                        setupHistoryListener();
-                        historyListenerAttached = true;
-                    }
-
                 } else {
                     // Sign in if token is missing (anonymous sign-in)
                     if (isAuthReady && !initialAuthToken) {
@@ -266,12 +234,6 @@
                     } else if (user === null && !initialAuthToken) {
                         // User might be logged out, or auth state is pending after manual sign-in failed
                         userId = null;
-                        historyListenerAttached = false;
-                    }
-
-                    if (!userId) {
-                        console.log("Firebase Auth State: Signed Out/Pending.");
-                        historyContainer.innerHTML = '<p class="text-gray-500 text-sm italic">Sign-in pending or failed. History is unavailable.</p>';
                     }
                 }
             });
@@ -289,11 +251,6 @@
                 }
             };
             signIn();
-        } else {
-            console.warn("Firebase config not available. History persistence is disabled.");
-            // Graceful degradation for history without Firebase
-            document.getElementById('history-container').innerHTML = '<p class="text-red-400 text-sm italic">Persistent history (Firestore) is disabled in this environment.</p>';
-            document.getElementById('download-history-button').disabled = true;
         }
 
 
@@ -303,8 +260,9 @@
         async function loadModel() {
             try {
                 imageStatus.textContent = "Loading AI model (1/2)...";
+                // Load model but don't block
                 model = await mobilenet.load();
-                imageStatus.textContent = "MobileNet model loaded (2/2). Select an image.";
+                imageStatus.textContent = "AI Ready. Select an image.";
                 console.log("TensorFlow.js MobileNet model loaded.");
                 if (imageInput.files.length > 0) {
                     recommendButton.disabled = false;
@@ -324,17 +282,242 @@
         const resultsContainer = document.getElementById('results-container');
         const fileLabel = document.getElementById('file-label');
         const imageStatus = document.getElementById('image-status');
-        const imgPlaceholder = document.getElementById('img-placeholder'); // This will now correctly reference the <img> element
+        const imgPlaceholder = document.getElementById('img-placeholder'); 
         const genreSelect = document.getElementById('genre-select'); 
-        const historyContainer = document.getElementById('history-container');
-        const downloadHistoryButton = document.getElementById('download-history-button');
         const nowPlayingBar = document.getElementById('now-playing-bar');
         const currentTrackInfo = document.getElementById('current-track-info');
         const pauseControl = document.getElementById('pause-control');
-        const tasteInput = document.getElementById('taste-input'); // New reference
+        const tasteInput = document.getElementById('taste-input'); 
         
         // --- COMPLEX AI MAPPING TABLE (EXPANDED) ---
         const aiToMusicMap = {
+            // --- NATURE & GEOLOGY ---
+            'alp': 'majestic orchestral soaring epic',
+            'volcano': 'intense cinematic drums percussion heat',
+            'cliff': 'ambient wind spacious drone',
+            'coral reef': 'underwater ambient tropical relaxing',
+            'lakeside': 'peaceful acoustic water sounds',
+            'seashore': 'ocean waves calming piano',
+            'valley': 'folk acoustic country open fields',
+            'geyser': 'experimental electronic bubbling',
+            'acorn': 'playful woodland folk',
+            'mushroom': 'psychedelic rock trippy',
+            'desert': 'middle eastern oud atmospheric desert blues',
+            'jungle': 'tribal drums wild ambient nature',
+            'cave': 'dark reverb ambient echo deep',
+            
+            // --- ANIMALS (DOMESTIC) ---
+            'tabby': 'playful pizzicato strings cute',
+            'persian cat': 'sophisticated classical waltz',
+            'siamese cat': 'mischievous jazz clarinet',
+            'golden retriever': 'upbeat happy acoustic pop',
+            'labrador retriever': 'friendly family rock',
+            'beagle': 'energetic country bluegrass',
+            'german shepherd': 'heroic orchestral brass',
+            'chihuahua': 'fast mariachi upbeat latin',
+            'pomeranian': 'cute j-pop bubbly',
+            'dalmatian': 'playful orchestral march',
+            'pug': 'quirky comedy tuba music',
+            
+            // --- ANIMALS (WILD) ---
+            'lion': 'epic african percussion tribal drums',
+            'tiger': 'suspenseful jungle rhythms intense',
+            'cheetah': 'fast tempo techno running music',
+            'bear': 'heavy doom metal slow imposing',
+            'polar bear': 'ambient ice cold soundscape',
+            'zebra': 'afrobeat rhythmic funk',
+            'elephant': 'slow heavy brass marching',
+            'monkey': 'playful jungle chaotic percussion',
+            'gorilla': 'intense primal drums cinematic',
+            'panda': 'chinese bamboo flute relaxing',
+            'sloth': 'downtempo slow lo-fi beats',
+            'eagle': 'soaring electric guitar solo freedom',
+            'ostrich': 'quirky comedy cartoon music',
+            'penguin': 'orchestral march happy feet',
+            'fox': 'mysterious indie folk acoustic',
+            'wolf': 'haunting nordic folk vocal',
+
+            // --- AQUATIC & BIRDS ---
+            'goldfish': 'calm debussy piano water',
+            'great white shark': 'jaws theme suspense horror',
+            'hammerhead': 'dark ambient deep sea',
+            'stingray': 'smooth electronic gliding',
+            'jellyfish': 'ethereal ambient floating synthesizer',
+            'flamingo': 'tropical lounge exotica',
+            'peacock': 'majestic royal fanfare classical',
+            'swan': 'tchaikovsky ballet classical elegant',
+            'hummingbird': 'fast flute flight of bumblebee',
+            'parrot': 'tropical salsa party latin',
+            
+            // --- VEHICLES & TRANSPORT ---
+            'sports car': 'high energy synthwave driving 80s',
+            'racer': 'eurobeat drift phonk aggressive',
+            'minivan': 'classic rock road trip dad rock',
+            'police van': 'action movie chase themes',
+            'ambulance': 'urgent electronic siren beats',
+            'fire engine': 'heroic brass energetic',
+            'school bus': 'happy kids pop upbeat',
+            'mountain bike': 'extreme sports punk rock',
+            'bicycle-built-for-two': 'romantic french accordion waltz',
+            'steam locomotive': 'blues harmonica train rhythm',
+            'bullet train': 'futuristic techno fast trance',
+            'airliner': 'brian eno airport ambient',
+            'warplane': 'top gun anthem rock heavy',
+            'space shuttle': 'epic sci-fi orchestral space',
+            'gondola': 'italian opera venice romance',
+            'canoe': 'native flute peaceful river',
+            'container ship': 'industrial heavy drone metal',
+            'forklift': 'industrial techno repetitive',
+            'tractor': 'country farming acoustic guitar',
+
+            // --- MUSICAL INSTRUMENTS ---
+            'acoustic guitar': 'acoustic guitar solo instrumental',
+            'electric guitar': 'classic rock guitar hero',
+            'banjo': 'bluegrass folk country energetic',
+            'cello': 'emotional sad cello solo',
+            'violin': 'virtuoso violin classical concerto',
+            'harp': 'dreamy angelic harp music',
+            'grand piano': 'classical piano sonata',
+            'upright': 'ragtime honky tonk piano',
+            'saxophone': 'smooth jazz sexy saxophone',
+            'trumpet': 'miles davis cool jazz',
+            'trombone': 'ska punk brass section',
+            'accordion': 'french cafe paris musette',
+            'flute': 'celtic folk flute ethereal',
+            'drum': 'rock drum solo percussion',
+            'maraca': 'salsa latin dance party',
+            'oboe': 'melancholy classical orchestral',
+
+            // --- HOUSEHOLD & INDOOR ---
+            'abacus': 'math rock intricate rhythms',
+            'typewriter': 'leroy anderson typewriter song',
+            'computer keyboard': 'synthwave programming music',
+            'mouse': 'digital clicks glitch music',
+            'laptop': 'lo-fi beats for studying',
+            'monitor': 'cyberpunk electronic dark',
+            'television': 'tv static noise vaporwave',
+            'radio': 'vintage radio hits 50s 60s',
+            'cassette player': '80s mixtape pop rock',
+            'ipod': '2000s pop hits nostalgia',
+            'joystick': '8-bit chiptune video game music',
+            'arcade machine': 'retro synth arcade electro',
+            'lampshade': 'cozy jazz lounge warm',
+            'throne': 'medieval royal fanfare court music',
+            'crib': 'lullaby brahms sleep music',
+            'hourglass': 'hans zimmer ticking time theme',
+            'coffepot': 'morning jazz cafe vibes',
+            'toaster': 'playful morning cartoon music',
+            'refrigerator': 'low hum drone ambient',
+            'sewing machine': 'rhythmic industrial minimal',
+
+            // --- CLOTHING & FASHION ---
+            'bikini': 'beach boys surf rock summer',
+            'trench coat': 'film noir jazz detective',
+            'sombrero': 'mariachi trumpet mexican folk',
+            'kimono': 'traditional japanese koto shamisen',
+            'cowboy hat': 'classic country western outlaw',
+            'sunglasses': 'cool funk bass groove',
+            'running shoe': 'workout cardio EDM high bpm',
+            'military uniform': 'military march brass band',
+            'bow tie': 'barbershop quartet a cappella',
+            'jersey': 'stadium anthems rock sports',
+            'mask': 'mysterious masquerade waltz',
+
+            // --- FOOD & DRINK ---
+            'espresso': 'fast jazz bebop energetic',
+            'red wine': 'romantic dinner jazz piano',
+            'beer glass': 'oktoberfest polka drinking songs',
+            'pizza': 'italian tarantella fun energetic',
+            'hotdog': 'baseball organ fanfare',
+            'ice cream': 'carnival carousel waltz',
+            'cheeseburger': 'classic american rock n roll',
+            'pineapple': 'tropical ukulele hawaiian',
+            'banana': 'minions upbeat comedy music',
+            'strawberry': 'sweet pop innocent melody',
+            'lemon': 'fresh sour upbeat pop',
+            'bread': 'warm acoustic bakery vibes',
+
+            // --- SPORTS & ACTIVITIES ---
+            'soccer ball': 'stadium anthem ole ole',
+            'basketball': 'hip hop boom bap sports',
+            'rugby ball': 'intense action rock stomps',
+            'tennis ball': 'fast paced rhythmic electronic',
+            'ping-pong ball': 'minimalist rhythmic percussion',
+            'barbell': 'heavy metal gym workout',
+            'ski': 'winter chill ambient snow',
+            'parachute': 'freefall wind soundscape exciting',
+            
+            // --- ARCHITECTURE & PLACES ---
+            'bookshop': 'quiet library classical background',
+            'library': 'dark academia classical violin',
+            'church': 'gospel choir organ spiritual',
+            'mosque': 'middle eastern oud spiritual',
+            'stupa': 'tibetan singing bowls meditation',
+            'castle': 'fantasy rpg soundtrack epic',
+            'prison': 'johnny cash folsom prison blues',
+            'cinema': 'hollywood blockbuster themes',
+            'lighthouse': 'lonely ambient sea siren',
+            'bridge': 'urban city pop jazz fusion',
+            'restaurant': 'bossa nova background music',
+
+            // --- HUMAN CONTEXT & ANALYSIS ---
+            // Professions & Roles
+            'groom': 'wedding romantic love song acoustic',
+            'academic gown': 'graduation pomp and circumstance celebratory',
+            'lab coat': 'medical drama suspense pulsing',
+            'stethoscope': 'heartbeat rhythm intense medical',
+            'scuba diver': 'underwater ambient deep sea breathing',
+            'oxygen mask': 'darth vader heavy breathing dark',
+            'snorkel': 'tropical island vacation upbeat',
+            'crash helmet': 'formula 1 racing high speed techno',
+            'football helmet': 'american football stadium rock anthems',
+            'soldier': 'military march disciplined drums',
+            'police officer': 'action movie chase sirens energetic',
+            
+            // Attire & Fashion Vibes
+            'bikini': 'summer hits beach party pop',
+            'maillot': 'poolside lounge chill house',
+            'swimming trunks': 'surf rock fun energetic',
+            'pajama': 'sleepy lullaby soft acoustic',
+            'diaper': 'baby mozart lullaby cute',
+            'wig': 'disco funk retro party 70s',
+            'mask': 'mystery phantom opera dramatic',
+            'gasmask': 'post apocalyptic dark industrial',
+            'ski mask': 'heist movie action suspense',
+            'shower cap': 'bathroom singing acapella fun',
+            'bonnet': 'period drama classical calm',
+            'bow tie': 'classy jazz evening formal',
+            'tie': 'office ambient work music focus',
+            'suit': 'sophisticated secret agent bond theme',
+            'trench coat': 'film noir detective jazz dark',
+            'jean': 'classic rock americana casual',
+            'miniskirt': 'pop diva upbeat dance fashion',
+            'cardigan': 'indie folk cozy coffee shop',
+            'sweatshirt': 'lo-fi hip hop study beats relaxing',
+            'kimono': 'traditional japanese koto elegant',
+            'sari': 'bollywood romantic strings traditional',
+            'abaya': 'middle eastern mystic ambient',
+            'cowboy hat': 'country western acoustic guitar',
+            'sombrero': 'mexican fiesta mariachi energetic',
+            'breastplate': 'medieval epic battle orchestral',
+            'shield': 'heroic cinematic trailer music',
+            'bulletproof vest': 'action tactical tension beats',
+
+            // Personal Items & Accessories
+            'crutch': 'sad emotional piano recovery',
+            'wheelchair': 'uplifting inspirational orchestral',
+            'barbershop': 'quartet vocal harmony vintage',
+            'hair spray': '80s glam rock hair metal',
+            'perfume': 'sensual r&b slow jam',
+            'lipstick': 'pop glam fashion runway',
+            'sunscreen': 'sunny reggae beach vibes',
+            'lotion': 'smooth soul relaxing spa',
+            'umbrella': 'rainy jazz piano cozy',
+            'wallet': 'money pink floyd cash sound',
+            'purse': 'uptown girl pop classic',
+            'backpack': 'adventure travel vlog upbeat',
+
+            // --- ABSTRACT & CONCEPTS (Retaining Original Core) ---
             'mountain': 'epic cinematic soundtrack adventure music',
             'sky': 'ambient electronic chillwave relaxing',
             'sea': 'calm ocean sounds smooth jazz instrumental',
@@ -367,18 +550,15 @@
             'window': 'reflective instrumental thoughtful',
             'dog': 'playful ukulele happy folk music',
             'cat': 'mellow indie acoustic music',
-            // --- ENHANCED MAPPING FOR SCENERY/URBAN ---
             'urban': 'deep house chill electronic city pop',
             'cityscape': 'synthwave dark ambient focus music',
             'night': 'dark wave gothic electronic mystery',
             'street light': 'lo-fi beats neon aesthetic drive',
-            // --- ENHANCED MAPPING FOR PEOPLE/FACES ---
             'person': 'uplifting pop reflective ballad energetic dance',
             'face': 'emotional piano solo background cinematic',
             'portrait': 'indie folk acoustic soulful blues',
             'man': 'driving rock strong male vocal',
             'woman': 'soulful R&B female vocal empowering pop',
-            // ------------------------------------------
             'house': 'warm folk songs singer-songwriter',
             'kitchen': 'funky soul music upbeat vintage',
             'television': '80s movie soundtracks nostalgic pop',
@@ -399,7 +579,6 @@
             'travel': 'world music ethnic fusion upbeat',
             'office': 'minimalistic techno deep focus',
             'flower pot': 'calm instrumental music',
-            'food': 'upbeat latin jazz bossa nova cooking',
             'sunglasses': 'summer chill vibes yacht rock',
             'camera': 'cinematic instrumental storytelling',
             'instrument': 'classical chamber music solo piano',
@@ -409,50 +588,47 @@
 
         // --- Utility Functions ---
 
-        /** Converts a File object to a data URL and loads it into a hidden image element. */
-        function loadImageElement(file) {
-            if (!imgPlaceholder) {
-                return Promise.reject(new Error("Image placeholder element not found in DOM."));
-            }
-
+        /** Optimized: Resizes image to a small canvas (224x224) to speed up MobileNet prediction */
+        function resizeImageToCanvas(file, targetSize = 224) {
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
-                reader.onload = (e) => {
-                    imgPlaceholder.onload = () => resolve(imgPlaceholder);
-                    imgPlaceholder.onerror = (err) => reject(new Error('Image failed to load into placeholder.'));
-                    imgPlaceholder.src = e.target.result;
+                reader.onload = (event) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = targetSize;
+                        canvas.height = targetSize;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, targetSize, targetSize);
+                        resolve(canvas); // Resolve with the canvas element
+                    };
+                    img.onerror = (err) => reject(err);
+                    img.src = event.target.result;
                 };
-                reader.onerror = error => reject(error);
                 reader.readAsDataURL(file);
             });
         }
         
-        /** Resilient fetch function with exponential backoff for API calls. */
-        async function exponentialBackoffFetch(url, options, maxRetries = 3) {
-            for (let attempt = 0; attempt < maxRetries; attempt++) {
+        /** * Optimized Fetch:
+         * 1. Lower retries to 1 (Faster fail-over).
+         * 2. Shorter delays.
+         */
+        async function exponentialBackoffFetch(url, options, maxRetries = 1) {
+            for (let attempt = 0; attempt <= maxRetries; attempt++) {
                 try {
                     const response = await fetch(url, options);
-                    
                     if (response.ok) return response; 
-
-                    if (attempt === maxRetries - 1) {
-                        const errorBody = await response.text();
-                        console.error(`Final API request failed! Status: ${response.status}. Response Body:`, errorBody);
-                        throw new Error(`API request failed with status ${response.status}.`);
-                    }
-                    
                 } catch (error) {
-                    if (attempt === maxRetries - 1) throw error;
-                    console.warn(`Fetch attempt ${attempt + 1} failed. Retrying in ${1000 * Math.pow(2, attempt)}ms...`);
+                    if (attempt === maxRetries) throw error;
+                    // Fast Retry: 500ms then 1000ms
+                    await new Promise(resolve => setTimeout(resolve, 500 * Math.pow(2, attempt)));
                 }
-                
-                await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
             }
+            throw new Error(`Request failed after ${maxRetries} retries`);
         }
         
         /** Pauses the currently playing track and hides the control bar. */
         window.pauseCurrentTrack = function() {
-            // FIX: Ensure elements exist before calling classList
             const npBar = document.getElementById('now-playing-bar');
             const cti = document.getElementById('current-track-info');
             const pc = document.getElementById('pause-control');
@@ -540,144 +716,6 @@
             return card;
         }
 
-
-        // --- HISTORY LOGIC (Firestore Real-Time) ---
-
-        /** Saves a search event to Firestore. */
-        async function saveSearchToHistory(query, source, trackCount, firstTrackName = '') {
-            if (!db || !userId) {
-                console.warn("Firestore not ready or user not authenticated. History not saved.");
-                return;
-            }
-
-            try {
-                await addDoc(collection(db, HISTORY_PATH(userId)), {
-                    query: query,
-                    source: source,
-                    trackCount: trackCount,
-                    firstTrackName: firstTrackName,
-                    timestamp: serverTimestamp(),
-                });
-            } catch (error) {
-                console.error("Error saving search history:", error);
-            }
-        }
-
-        /** Sets up a real-time listener for the user's search history. */
-        function setupHistoryListener() {
-            if (!db || !userId) { return; }
-
-            const q = query(
-                collection(db, HISTORY_PATH(userId)),
-                orderBy('timestamp', 'desc'),
-                limit(8)
-            );
-            
-            historyContainer.innerHTML = '<p class="text-gray-500 text-sm italic">Fetching recent history...</p>';
-            downloadHistoryButton.disabled = true;
-
-            onSnapshot(q, (snapshot) => {
-                downloadHistoryButton.disabled = snapshot.empty;
-                if (snapshot.empty) {
-                    historyContainer.innerHTML = '<p class="text-gray-500 text-sm italic">Your recent search history will appear here.</p>';
-                    return;
-                }
-
-                historyContainer.innerHTML = '';
-                snapshot.docs.forEach(doc => {
-                    const data = doc.data();
-                    const date = data.timestamp ? new Date(data.timestamp.toDate()).toLocaleTimeString() : 'Saving...';
-                    
-                    const historyItem = document.createElement('div');
-                    historyItem.className = 'flex justify-between items-center p-3 bg-gray-800 rounded-lg border border-gray-700 hover:bg-gray-700/50 transition duration-150 cursor-pointer';
-                    historyItem.innerHTML = `
-                        <div class="min-w-0 flex-grow pr-2">
-                            <p class="text-sm font-semibold text-white truncate" title="${data.query}">
-                                ${data.query}
-                            </p>
-                            <p class="text-xs text-gray-400 mt-1">
-                                ${data.source} - Found ${data.trackCount} tracks.
-                            </p>
-                        </div>
-                        <div class="flex-shrink-0 text-right">
-                            <span class="text-xs text-purple-400">${date}</span>
-                        </div>
-                    `;
-                    // Re-run search on click
-                    historyItem.addEventListener('click', () => {
-                        searchInput.value = data.query;
-                        searchAndDisplay(data.query, data.source, true); 
-                    });
-
-                    historyContainer.appendChild(historyItem);
-                });
-            }, (error) => {
-                console.error("Error listening to history:", error);
-                historyContainer.innerHTML = '<p class="text-red-500 text-sm">❌ Failed to load history. Check security rules.</p>';
-            });
-        }
-        
-        /** Converts Firestore data to CSV and triggers a download. */
-        async function downloadHistoryAsCSV() {
-            if (!db || !userId) {
-                statusMessage.textContent = "Cannot download history: Database not initialized or user not authenticated.";
-                return;
-            }
-            
-            statusMessage.textContent = "Preparing history data for CSV download...";
-            downloadHistoryButton.disabled = true;
-
-            try {
-                // Fetch all history documents
-                const fullQuery = query(collection(db, HISTORY_PATH(userId)), orderBy('timestamp', 'desc'));
-                const snapshot = await getDocs(fullQuery);
-                
-                if (snapshot.empty) {
-                    statusMessage.textContent = "No search records found to download.";
-                    downloadHistoryButton.disabled = false;
-                    return;
-                }
-
-                const headers = ["Timestamp", "Query", "Source", "TrackCount", "FirstTrackName"];
-                let csv = headers.join(",") + "\n";
-
-                snapshot.docs.forEach(doc => {
-                    const data = doc.data();
-                    const timestamp = data.timestamp ? new Date(data.timestamp.toDate()).toISOString() : '';
-                    
-                    // Simple CSV sanitization (replace quotes/commas in strings)
-                    const escape = (str) => `"${String(str).replace(/"/g, '""')}"`;
-
-                    const row = [
-                        escape(timestamp),
-                        escape(data.query),
-                        escape(data.source),
-                        data.trackCount,
-                        escape(data.firstTrackName)
-                    ].join(",");
-                    csv += row + "\n";
-                });
-
-                // Trigger download
-                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-                const link = document.createElement("a");
-                link.href = URL.createObjectURL(blob);
-                link.setAttribute("download", `muzicalz_history_${new Date().getTime()}.csv`);
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-                
-                statusMessage.textContent = "✅ History downloaded successfully!";
-
-            } catch (error) {
-                console.error("Error during CSV download:", error);
-                statusMessage.textContent = "❌ Failed to fetch or generate CSV. See console for details.";
-            } finally {
-                downloadHistoryButton.disabled = false;
-            }
-        }
-
-
         // --- Core Fetching Logic (Refactored for Multi-Layer Fallback) ---
 
         /** Fetches music from iTunes Search API and updates the UI. */
@@ -692,24 +730,27 @@
             const selectedOption = genreSelect.options[genreSelect.selectedIndex];
             countryCode = selectedOption.getAttribute('data-country') || '';
             const genreLabel = selectedOption.textContent.split(' (')[0]; 
+            const isNonLyrical = selectedOption.value === 'nonlyrical';
 
             // 1. Set Loading State
             if (retryLevel === 0) {
                  resultsContainer.innerHTML = '';
-                 // Only pause track and disable buttons on initial call
                  pauseCurrentTrack(); 
                  searchButton.disabled = true;
                  recommendButton.disabled = true;
             }
             
             let countryDisplay = countryCode ? `(Country Filter: ${countryCode})` : '(Global)';
-            let retryMessage = retryLevel > 0 ? ` [RETRY ${retryLevel}: Simplification]` : '';
-            let statusText = `Searching for music based on "${query}" (${source}${retryMessage}). ${countryDisplay} 🚀`;
+            if (isNonLyrical) countryDisplay = '(Viral Background Mode)';
+            
+            let retryMessage = retryLevel > 0 ? ` [RETRY ${retryLevel}]` : '';
+            let statusText = `Searching: "${query}"...`;
             statusMessage.textContent = statusText;
 
             // 2. Construct the API URL (iTunes Search API)
-            let apiUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=50`;
-            if (countryCode) { apiUrl += `&country=${countryCode}`; } 
+            // PERFORMANCE: Reduced limit to 20 for faster rendering & cleaner grid
+            let apiUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=20`;
+            if (countryCode && !isNonLyrical) { apiUrl += `&country=${countryCode}`; } 
             
             try {
                 // 3. Fetch data
@@ -724,12 +765,9 @@
                     });
                     resultsContainer.appendChild(resultsFragment);
                     
-                    let successText = `✅ Found ${data.results.length} tracks for "${query}" (${source}${retryMessage}). ${countryDisplay}`;
+                    let successText = `✅ Found ${data.results.length} tracks for "${query}".`;
                     statusMessage.textContent = successText;
 
-                    // 5. SAVE TO HISTORY (Non-blocking), using the original complex query for record
-                    saveSearchToHistory(initialQuery, source, data.results.length, data.results[0].trackName);
-                    
                     // Restore UI state
                     searchButton.disabled = false;
                     recommendButton.disabled = isImageSearch && !model;
@@ -751,94 +789,81 @@
                                 !k.includes('score') && !k.includes('80s') && !k.includes('90s') && !k.includes('soundtrack')
                             ).slice(0, 3);
                             
-                            // Guaranteed core elements: Region Prefix + first 3 simplified keywords
-                            if (genreLabel.includes('Indian Music')) {
+                            if (isNonLyrical) {
+                                newQuery = `background instrumental trend`;
+                            } else if (genreLabel.includes('Indian Music')) {
                                 newQuery = `bollywood indian pop ${coreKeywords.join(' ')}`.trim();
                             } else if (regionPrefix) {
                                 newQuery = `${regionPrefix} ${coreKeywords.join(' ')}`.trim();
                             } else {
-                                newQuery = `${coreKeywords.join(' ')}`.trim(); // Global fallback
+                                newQuery = `${coreKeywords.join(' ')}`.trim(); 
                             }
                             
-                            newSource = 'Hybrid AI Fallback 1 (Simplify)';
+                            newSource = 'Hybrid AI Fallback 1';
                             return searchAndDisplay(newQuery, newSource, true, 1, initialQuery);
 
                         } else if (retryLevel === 1) {
-                            // Fallback 2: Guaranteed search query (Tier 3 Ultimate Fallback)
-                            if (genreLabel.includes('Indian Music')) {
-                                // Absolute most general search query guaranteed to yield results in India
+                            // Fallback 2: Guaranteed search query
+                            if (isNonLyrical) {
+                                newQuery = `trending reels instrumental`;
+                            } else if (genreLabel.includes('Indian Music')) {
                                 newQuery = `indian pop music`; 
                             } else if (regionPrefix) {
-                                // Guaranteed regional instrumental/ambient
-                                newQuery = `${regionPrefix} chill instrumental ambient background`.trim();
+                                newQuery = `${regionPrefix} chill instrumental`.trim();
                             } else {
-                                // Guaranteed global search
-                                newQuery = `top charts pop hits instrumental`; 
+                                newQuery = `pop hits instrumental`; 
                             }
                             
-                            newSource = 'Hybrid AI Fallback 2 (Guaranteed)';
+                            newSource = 'Hybrid AI Fallback 2';
                             return searchAndDisplay(newQuery, newSource, true, 2, initialQuery);
                         }
                     } 
                     
                     // If all retries failed or it was a text search failure:
-                    let failText = `😔 No tracks found matching "${initialQuery}". Try changing keywords or the region filter. ${countryDisplay}`;
-                    statusMessage.textContent = failText;
-                    
-                    // Log search failure, use initialQuery for accurate history logging
-                    saveSearchToHistory(initialQuery, source, 0); 
-                    
-                    // Restore UI state
+                    statusMessage.textContent = `😔 No tracks found matching "${initialQuery}".`;
                     searchButton.disabled = false;
                     recommendButton.disabled = isImageSearch && !model;
-                    return false; // Search failed completely
+                    return false;
                 }
 
             } catch (error) {
-                // 7. Handle network/API errors
                 console.error("Music fetch failed:", error);
-                statusMessage.textContent = `❌ Network or API error occurred for query "${query}". Check console.`;
-                
-                // Restore UI state
+                statusMessage.textContent = `❌ API error. Try a different term.`;
                 searchButton.disabled = false;
-                recommendationButton.disabled = isImageSearch && !model;
+                recommendButton.disabled = isImageSearch && !model;
                 return false;
             }
         }
         
-        // --- Gemini LLM Query Generation (Updated for ultimate Indian market context) ---
+        // --- Gemini LLM Query Generation ---
 
-        /** Calls Gemini to generate a highly specific, genre-aware search query based on image context. */
+        /** Calls Gemini to generate a search query. */
         async function getRefinedQueryFromGemini(keywords, region, userTaste) {
             
-            const tasteKeywords = userTaste ? `User Taste Keywords (Spotify): "${userTaste}"` : '';
+            const tasteKeywords = userTaste ? `User Taste: "${userTaste}"` : '';
 
-            const systemPrompt = `You are the Music Data Fusion Engine and Social Media Trend Analyst, specializing in generating hyper-specific, culturally compliant music queries for Instagram Reels/Posts. Your goal is to generate a single, highly effective search query (1-3 words, NO quotes).
+            // UPDATED PROMPT: Strictly enforces the viral instrumental list for Non-Lyrical mode
+            const systemPrompt = `Expert Social Media Manager for Indian Instagram Trends.
+            Input: Keywords: "${keywords}". Region: "${region}". ${tasteKeywords}.
+            Task: ONE viral search query (2-4 words).
             
-            Input Keywords (Visual Vibe): "${keywords}"
-            Target Region: "${region}"
-            ${tasteKeywords}
-
-            Rules:
-            1. Analyze the combination of Visual Vibe, Regional Filter, and User Taste Keywords.
-            2. **PERSONALIZATION PRIORITY:** If User Taste Keywords are provided and not empty, the final query **MUST** incorporate a relevant Artist, Sub-Genre, or Style keyword from that input (e.g., 'Arijit Singh Romantic', 'Lo-Fi Chill').
-            3. **LANGUAGE/ORIGIN PRIORITY (Indian Market):** If Target Region is "Indian Music (Hindi/Tamil/Telugu)", the recommendation MUST be content made in India (Bollywood, Tollywood, regional pop, instrumental fusion). The query **MUST prioritize songs with Hindi, Tamil, Telugu, or Punjabi lyrics, or instrumental music made by Indian artists.** Avoid generic English Pop unless explicitly listed in user taste keywords.
-            4. If Target Region is "Indian Music (Hindi/Tamil/Telugu)", follow these guidelines for Gen Z Instagram trends:
-                - **Face/Person (Romantic/Mellow/Sad):** Prioritize Trending Bollywood Sad Ballad, Indian Aesthetic Indie.
-                - **Face/Person (Energetic/Party/Hype):** Prioritize Trending Punjabi Dance, Upbeat Bollywood Pop, or Viral Remixes.
-                - **Scenery (Travel/Vlog/Aesthetic):** Prioritize Indian Cinematic Travel Music, Fusion Instrumental, or Aesthetic Lo-Fi.
-                - The query MUST include high-impact local terms (e.g., Bollywood, Punjabi, Indian Pop, Instrumental).
-            5. For other specific regions (K-Pop, J-Pop), ensure compliance with local language/genre terms and current viral trends in those markets.
-            6. Output ONLY the raw search query string (max 3 high-impact words). Do not use quotes, introductory phrases, or filler text.
+            RULES:
+            1. **IF Region is "Non Lyrical":** YOU MUST VARY YOUR OUTPUT. Do not always pick the same song. Match the VIBE to one of these specific viral tracks:
+               - **Happy/Cute:** "Cute Song Instrumental", "Monkeys Spinning Monkeys", "Spongebob Music", "Happy Ukulele", "Funny Song Kevin MacLeod".
+               - **Cool/Attitude:** "Laxed Siren Beat", "Clash Dave Instrumental", "Polozhenie Instrumental", "Gangsta's Paradise Instrumental", "Tokyo Drift Instrumental".
+               - **Sad/Deep:** "Memories Maroon 5 Instrumental", "Get You The Moon Instrumental", "Sad Violin", "Emotional Piano", "Shiloh Dynasty Lofi".
+               - **Vibe/Aesthetic:** "Moments Instrumental", "Aesthetic Lofi", "Steven Universe Lofi", "Pure Imagination Lofi", "Gym Phonk".
             
-            Examples (Indian Market Focus):
-            If Vibe is "person, reflective, sad" and Region is "Indian Music" and Taste is "Arijit Singh", output: Arijit Singh Hindi Ballad
-            If Vibe is "person, hype, party" and Region is "Indian Music" and Taste is "Pop, Dance", output: Punjabi Dance Pop
-            If Vibe is "mountain, travel, chill" and Region is "Indian Music" and Taste is "Instrumental", output: Indian Cinematic Instrumental
-            If Vibe is "sunset, beach" and Region is "All/Global" and Taste is "Reggae", output: Tropical Reggae Chill
-            `;
+            2. **Indian Context:** - Travel/Nature: "Amit Trivedi Journey", "Prateek Kuhad", "When Chai Met Toast".
+               - Party: "Diljit Dosanjh", "Badshah", "Karan Aujla".
+               - Sad: "Arijit Singh", "Mohit Chauhan".
+               - Love: "Shreya Ghoshal", "Sid Sriram".
             
-            const userQuery = `Generate the music search query for the given inputs.`;
+            3. **Global:** "Weeknd", "Drake", "SZA", "Lofi Girl".
+            
+            Output ONLY the query string. NO quotes.`;
+            
+            const userQuery = `Generate query.`;
 
             const payload = {
                 contents: [{ parts: [{ text: userQuery }] }],
@@ -851,93 +876,62 @@
                 body: JSON.stringify(payload)
             };
 
-            try {
-                const response = await exponentialBackoffFetch(geminiApiUrl, requestOptions);
-                const result = await response.json();
-                
-                const generatedText = result.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
-                
-                if (generatedText) {
-                    return generatedText.replace(/[^a-zA-Z0-9\s]/g, '').trim(); // Clean up output to ensure it's a safe query
-                }
-                
-            } catch (error) {
-                console.error("Gemini API call failed:", error);
-            }
+            const response = await exponentialBackoffFetch(geminiApiUrl, requestOptions);
+            const result = await response.json();
             
-            // Fallback if Gemini fails or returns empty
-            return "cinematic instrumental background music";
+            const generatedText = result.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+            return generatedText.replace(/[^a-zA-Z0-9\s]/g, '').trim();
         }
 
-
-        // --- Image Recommendation Logic (Hybrid AI) ---
-        const HUMAN_LABELS = ['person', 'face', 'portrait', 'man', 'woman', 'suit'];
+        // --- Image Recommendation Logic (Hybrid AI with Fast Fail-over) ---
+        const HUMAN_LABELS = ['person', 'face', 'portrait', 'man', 'woman', 'suit', 'groom', 'bride'];
         const MOOD_KEYWORDS = ['happy', 'reflective', 'chill', 'energetic', 'sad', 'upbeat', 'mellow', 'hype'];
         const GARBAGE_LABELS = ['cote', 'bell', 'analog', 'clock', 'stove', 'toilet', 'refrigerator', 'jersey', 't-shirt', 'ipod', 'polaroid camera', 'book jacket', 'cup', 'bottle', 'remote control', 'screen', 'monitor'];
 
-        /** Helper to get a random subset of an array */
+        // Helper to pick a random item from an array
+        function pickRandom(arr) {
+            return arr[Math.floor(Math.random() * arr.length)];
+        }
+
         function getRandomSubset(arr, size) {
             const shuffled = arr.slice(0);
             let i = arr.length;
-            let temp, index;
-
-            // While there remain elements to shuffle...
             while (i--) {
-                index = Math.floor(Math.random() * (i + 1));
-                temp = shuffled[i];
-                shuffled[i] = shuffled[index];
-                shuffled[index] = temp;
+                const index = Math.floor(Math.random() * (i + 1));
+                [shuffled[i], shuffled[index]] = [shuffled[index], shuffled[i]];
             }
             return shuffled.slice(0, size);
         }
 
         async function recommendFromImage() {
-            if (!model) {
-                statusMessage.textContent = "AI model not ready.";
-                return;
-            }
-            
+            if (!model) { statusMessage.textContent = "AI model not ready."; return; }
             const file = imageInput.files[0];
-            if (!file) {
-                statusMessage.textContent = "Please select an image first.";
-                return;
-            }
+            if (!file) { statusMessage.textContent = "Please select an image first."; return; }
             
             let finalQuery;
-            
-            // --- NEW: Retrieve User Taste Keywords ---
             const userTasteKeywords = tasteInput.value.trim();
 
-            // 1. Set Loading State
-            statusMessage.textContent = "Preparing image for Local AI analysis... (Step 1/5) 🖼️";
+            statusMessage.textContent = "Fast Analysis... 🖼️";
             searchButton.disabled = true;
             recommendButton.disabled = true;
 
             try {
-                // 2. Local MobileNet Analysis
-                await loadImageElement(file);
+                // 1. Pre-process image to small canvas for Speed
+                const smallCanvas = await resizeImageToCanvas(file);
+
+                // 2. Local MobileNet Analysis (Now Instant)
+                const predictions = await model.classify(smallCanvas, 5); 
                 
-                statusMessage.textContent = "Analyzing image locally... (Step 2/5) 🧠";
-                const predictions = await model.classify(imgPlaceholder, 5); 
+                if (predictions.length === 0) throw new Error("Local AI failed.");
                 
-                if (predictions.length === 0) {
-                    throw new Error("Local AI model failed to produce a prediction.");
-                }
-                
-                // 3. Extract and filter keywords (same logic as before, but keywords are now input for Gemini)
                 let keywords = new Set();
                 let primaryLabel = predictions[0].className.split(',')[0].toLowerCase().trim();
-                let confidence = predictions[0].probability;
                 let isFaceOrPerson = false;
 
                 for (const prediction of predictions) {
                     const rawLabel = prediction.className.split(',')[0].toLowerCase().trim();
-                    
-                    if (HUMAN_LABELS.includes(rawLabel)) {
-                        isFaceOrPerson = true;
-                    }
+                    if (HUMAN_LABELS.includes(rawLabel)) isFaceOrPerson = true;
 
-                    // Prioritize pre-mapped keywords, otherwise use a clean, non-garbage raw label
                     const mappedKeyword = aiToMusicMap[rawLabel];
                     if (mappedKeyword && !GARBAGE_LABELS.some(word => rawLabel.includes(word))) {
                         mappedKeyword.split(' ').forEach(k => keywords.add(k));
@@ -946,7 +940,8 @@
                     }
                 }
                 
-                // --- Randomized Mood Injection for Faces/People (Now feeding Gemini) ---
+                if (keywords.has('sari') || keywords.has('sarong') || keywords.has('gown')) keywords.add('traditional indian');
+                
                 if (isFaceOrPerson && keywords.size < 4) {
                     const randomMoods = getRandomSubset(MOOD_KEYWORDS, Math.floor(Math.random() * 2) + 3);
                     randomMoods.forEach(mood => keywords.add(mood));
@@ -954,89 +949,105 @@
 
                 let inputKeywords = Array.from(keywords).join(' ');
                 
-                // 4. Gemini LLM Contextual Query Refinement
+                // 3. Gemini LLM with FASTER TIMEOUT (2.0s limit)
                 const selectedOption = genreSelect.options[genreSelect.selectedIndex];
-                const selectedRegionText = selectedOption.textContent; // Use full text including language/style for Gemini
+                const selectedRegionText = selectedOption.textContent;
+                const isIndia = selectedRegionText.includes("Indian");
+                const isNonLyrical = selectedOption.value === 'nonlyrical';
 
-                statusMessage.textContent = `Refining keywords using Gemini LLM (Taste: ${userTasteKeywords.substring(0, 20)}...) for superior genre and vibe matching... (Step 3/5) ✨`;
+                statusMessage.textContent = `Finding Trends... ✨`;
                 
-                // --- MODIFIED: PASS USER TASTE TO GEMINI ---
-                const refinedQuery = await getRefinedQueryFromGemini(inputKeywords, selectedRegionText, userTasteKeywords);
+                // Construct a promise that rejects after 2.0 seconds
+                const timeoutPromise = new Promise((_, reject) => {
+                    setTimeout(() => reject(new Error("Gemini Timeout")), 2000);
+                });
 
-                if (!refinedQuery || refinedQuery.length < 5) {
-                    statusMessage.textContent = "Gemini Query Failed. Falling back to robust search... (Step 4/5) ❌";
-                    // Robust fallback if Gemini fails
-                    finalQuery = selectedRegionText.toLowerCase().split(' (')[0] + " " + (isFaceOrPerson ? MOOD_KEYWORDS[0] : "mellow instrumental");
-                } else {
-                    statusMessage.textContent = `Gemini refined query to: "${refinedQuery}" (Step 4/5) ✅`;
+                try {
+                    // Race: Gemini vs 2.0s Timer
+                    const refinedQuery = await Promise.race([
+                        getRefinedQueryFromGemini(inputKeywords, selectedRegionText, userTasteKeywords),
+                        timeoutPromise
+                    ]);
+                    
+                    if (!refinedQuery || refinedQuery.length < 3) throw new Error("Empty Query");
                     finalQuery = refinedQuery;
+                    
+                } catch (err) {
+                    // Fallback to Local AI immediately if Gemini is slow or fails
+                    console.warn("Gemini slow/failed, using Local AI:", err);
+                    
+                    if (isNonLyrical) {
+                        // ROBUST NON-LYRICAL FALLBACK LOGIC
+                        // Define buckets for variety
+                        const cuteTracks = ["Cute Song Instrumental", "Monkeys Spinning Monkeys", "Spongebob Music", "Happy Ukulele", "Funny Song Kevin MacLeod"];
+                        const coolTracks = ["Laxed Siren Beat", "Clash Dave Instrumental", "Tokyo Drift Instrumental", "Polozhenie Instrumental", "Gangsta's Paradise Instrumental"];
+                        const sadTracks = ["Memories Maroon 5 Instrumental", "Get You The Moon Instrumental", "Sad Violin", "Emotional Piano", "Shiloh Dynasty Lofi"];
+                        const vibeTracks = ["Moments Instrumental", "Aesthetic Lofi", "Steven Universe Lofi", "Pure Imagination Lofi", "Gym Phonk"];
+
+                        if (inputKeywords.includes('happy') || inputKeywords.includes('cute') || inputKeywords.includes('baby') || inputKeywords.includes('dog')) {
+                            finalQuery = pickRandom(cuteTracks);
+                        } else if (inputKeywords.includes('party') || inputKeywords.includes('cool') || inputKeywords.includes('sunglasses') || inputKeywords.includes('car')) {
+                            finalQuery = pickRandom(coolTracks);
+                        } else if (inputKeywords.includes('sad') || inputKeywords.includes('memories') || inputKeywords.includes('rain') || inputKeywords.includes('grey')) {
+                            finalQuery = pickRandom(sadTracks);
+                        } else if (inputKeywords.includes('gym') || inputKeywords.includes('fight') || inputKeywords.includes('sport')) {
+                            finalQuery = pickRandom(vibeTracks); // Gym phonk falls here
+                        } else {
+                            // CATCH-ALL: Randomly pick from ALL buckets to ensure variety even if detection is generic
+                            const allViral = [...cuteTracks, ...coolTracks, ...sadTracks, ...vibeTracks];
+                            finalQuery = pickRandom(allViral);
+                        }
+
+                    } else if (isIndia) {
+                        // SMART FALLBACK FOR INDIA
+                        if (isFaceOrPerson) {
+                            finalQuery = pickRandom(["Arijit Singh Best", "Armaan Malik Romantic", "Atif Aslam Hits"]);
+                        } else if (inputKeywords.includes('travel') || inputKeywords.includes('nature') || inputKeywords.includes('mountain')) {
+                            finalQuery = pickRandom(["Amit Trivedi Journey", "When Chai Met Toast", "Prateek Kuhad"]);
+                        } else if (inputKeywords.includes('party') || inputKeywords.includes('gym') || inputKeywords.includes('cool')) {
+                            finalQuery = pickRandom(["Diljit Dosanjh Party", "Badshah Dance", "Karan Aujla"]);
+                        } else if (inputKeywords.includes('traditional') || inputKeywords.includes('wedding')) {
+                             finalQuery = "Bollywood Wedding Hits";
+                        } else {
+                            finalQuery = "Trending Reels Hindi";
+                        }
+                    } else {
+                        // Global Fallback
+                        finalQuery = selectedRegionText.toLowerCase().split(' (')[0] + " " + (isFaceOrPerson ? "Pop Hits" : primaryLabel);
+                    }
                 }
 
-                // 5. Execute Search (searchAndDisplay automatically handles the country code filter and fallbacks)
-                const confidencePercent = (predictions[0]?.probability * 100)?.toFixed(1) || 'N/A';
-                imageStatus.textContent = `Hybrid AI Used. Primary Vibe: "${primaryLabel}" (${confidencePercent}%). Initial Query: ${finalQuery.split(' ').slice(0, 8).join(' ')}...`;
-                statusMessage.textContent = `Searching for music using effective query: "${finalQuery.substring(0, 50)}..."... (Step 5/5) 🔍`;
-
-                await searchAndDisplay(finalQuery, 'Hybrid AI Mood Match', true, 0); // Start the multi-layer search
+                // 4. Search
+                statusMessage.textContent = `Searching: "${finalQuery}"... 🔍`;
+                await searchAndDisplay(finalQuery, 'Hybrid AI', true, 0);
 
             } catch (error) {
-                console.error("Image recommendation failed:", error);
-                statusMessage.textContent = `❌ Hybrid AI analysis failed: ${error.message}.`;
-            } finally {
-                // 6. Reset UI state in case of failure or success
+                console.error("Analysis failed:", error);
+                statusMessage.textContent = `Analysis failed. Try again.`;
                 searchButton.disabled = false;
-                if (imageInput.files.length > 0) {
-                    recommendButton.disabled = !model;
-                }
+                recommendButton.disabled = !model;
             }
         }
 
         // --- Event Listeners and Init ---
 
-        // Text Search Listener
         searchButton.addEventListener('click', () => searchAndDisplay(searchInput.value.trim(), 'Text Search', true, 0));
         searchInput.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') {
-                searchAndDisplay(searchInput.value.trim(), 'Text Search', true, 0);
-            }
+            if (e.key === 'Enter') searchAndDisplay(searchInput.value.trim(), 'Text Search', true, 0);
         });
-        
-        // CSV Download Listener
-        if (downloadHistoryButton) {
-            downloadHistoryButton.addEventListener('click', downloadHistoryAsCSV);
-        }
 
-        // Image Selection and Recommendation Listeners
         imageInput.addEventListener('change', () => {
             if (imageInput.files.length > 0) {
-                const fileName = imageInput.files[0].name;
-                fileLabel.textContent = `Selected: ${fileName}`;
-                imageStatus.textContent = model ? `Image ready. Click Analyze & Recommend.` : `Loading AI model...`;
-                recommendButton.disabled = !model; 
-            } else {
-                fileLabel.textContent = `Upload Image`;
-                imageStatus.textContent = model ? `AI Model Ready. Select an image.` : `Loading AI model...`;
-                recommendButton.disabled = true;
+                fileLabel.textContent = `Selected: ${imageInput.files[0].name}`;
+                if(model) recommendButton.disabled = false;
             }
         });
 
         recommendButton.addEventListener('click', recommendFromImage);
         
-        // Initialization on window load
         window.onload = () => {
-             searchInput.focus();
-             loadModel();
-             // FIX: The initial call to switchScreen executes immediately. We must ensure the DOM elements are available.
-             // Since this runs in a script module, elements should be loaded, but guarding against null is safer.
-             // We use a timeout to give the browser a moment, although modern modules usually handle this.
-             setTimeout(() => {
-                 // Check if the necessary elements are present before calling switchScreen
-                 if (document.getElementById('keyword-screen') && document.getElementById('ai-screen')) {
-                     switchScreen('keyword'); // Initialize to the keyword screen
-                 } else {
-                    console.error("Critical UI elements not found for screen switching.");
-                 }
-             }, 50); // Small delay
+             loadModel(); // Load immediately but non-blocking
+             if (document.getElementById('keyword-screen')) switchScreen('keyword');
         };
 
     </script>
